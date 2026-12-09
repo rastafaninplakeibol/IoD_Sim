@@ -44,6 +44,23 @@ if(ENABLE_CLI_COMMANDS)
     add_compile_definitions(ENABLE_CLI_COMMANDS)
 endif()
 
+# cpp-httplib, header-only, to talk to the backend that tunes the handover thresholds (see
+# helper/ue-threshold-tuner.cc). Fetched like rapidyyjson above. Turn it off for sandboxed
+# builds: the simulation then never opens a connection and the thresholds stay as configured.
+option(ENABLE_LSTM_BACKEND "Let the handover algorithms query an HTTP backend for thresholds" ON)
+
+if(ENABLE_LSTM_BACKEND)
+    FetchContent_Declare(
+      httplib
+      GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+      GIT_TAG adf58bf474fac638160592d6c3f67da4ebc7df20 # v0.28.0
+      SOURCE_SUBDIR headers-only-no-cmake-project
+    )
+    FetchContent_MakeAvailable(httplib)
+    include_directories(${httplib_SOURCE_DIR})
+    add_compile_definitions(ENABLE_LSTM_BACKEND)
+endif()
+
 set(source_files
   application/drone-client-application.cc
   application/drone-communications.cc
@@ -117,6 +134,7 @@ set(source_files
   helper/nr-radio-geo-environment-map-helper.cc
   helper/nr-sinr-distance-handover-algorithm.cc
   helper/nr-location-handover-algorithm.cc
+  helper/ue-threshold-tuner.cc
   irs/patch-configurator/defined-patch-configurator.cc
   irs/patch-configurator/patch-configurator.cc
   irs/serving-configurator/defined-serving-configurator.cc
@@ -251,6 +269,7 @@ set(header_files
   helper/three-dimensional-rem-helper.h
   helper/nr-radio-geo-environment-map-helper.h
   helper/nr-location-handover-algorithm.h
+  helper/ue-threshold-tuner.h
   irs/patch-configurator/defined-patch-configurator.h
   irs/patch-configurator/patch-configurator.h
   irs/serving-configurator/defined-serving-configurator.h

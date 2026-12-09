@@ -1040,13 +1040,17 @@ In `location+rsrp` mode the UE evaluates and reports A3 exactly as with `NrA3Rsr
 |------|------|---------|-------------|
 | `Mode` | enum | `location` | `location` or `location+rsrp` |
 | `ReferenceLocation` | enum | `beam-center` | `beam-center` or `nadir` (point below the gNB, ignoring the antenna) |
-| `DistanceThreshFromReference1` | double | 0 | Thresh1 [m]: minimum distance of the UE from the serving reference location |
-| `DistanceThreshFromReference2` | double | max | Thresh2 [m]: maximum distance of the UE from the candidate reference location |
+| `DistanceThreshFromReference1` | double | 125e3 | Thresh1 [m]: minimum distance of the UE from the serving reference location |
+| `DistanceThreshFromReference2` | double | 125e3 | Thresh2 [m]: maximum distance of the UE from the candidate reference location |
 | `HysteresisLocation` | double | 0 | Hysteresis of D1 [m] |
 | `TimeToTrigger` | Time | 256ms | Time to trigger of D1 |
 | `EvaluationPeriod` | Time | 100ms | How often D1 is evaluated |
 | `A3Hysteresis` | double | 3.0 | Hysteresis of A3 [dB] (`location+rsrp`); a negative value is applied as A3 offset |
 | `A3TimeToTrigger` | Time | 256ms | Time to trigger of A3 (`location+rsrp`) |
+| `BackendUrl` | string | empty | Base URL of a backend that tunes the two thresholds per UE (see below). Empty: no tuning |
+| `QueryPeriod` | Time | 1s | How often the backend is asked, for each UE |
+
+**Backend-tuned thresholds.** With a `BackendUrl`, each UE gets two multipliers, `cS` on `DistanceThreshFromReference1` and `cT` on `DistanceThreshFromReference2`, both 1 until the backend answers. Every 10 ms a feature vector of the UE is collected (24 values, **random for now**: `UeThresholdTuner::SampleFeatures()` is the function to fill in), and every `QueryPeriod` the newest 200 are sent to `POST <BackendUrl>/optimizer/per_ue`, one `imsi,f1,...,f24,simTime` line each, oldest first. The answer is `cS cT`, or `NA` while the backend wants more vectors. `tools/threshold-server.py` is a stand-in backend answering `cS` in [0.9, 1] and `cT` in [1, 1.1] without looking at the data. If the backend is unreachable the thresholds stay as they are, and a message is printed once per UE. Build with `-DENABLE_LSTM_BACKEND=OFF` to never open a connection.
 
 A reasonable starting point is a `DistanceThreshFromReference1` of about half the distance between adjacent beam centers, and a `DistanceThreshFromReference2` a little larger than it, so that the UE leaves a beam once past its edge, for a beam it is well inside.
 

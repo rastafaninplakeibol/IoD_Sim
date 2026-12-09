@@ -33,6 +33,7 @@
 
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace ns3
@@ -64,8 +65,10 @@ namespace ns3
  * evaluated here, at the serving gNB, every EvaluationPeriod, from the true UE position (as a
  * UE with an exact GNSS fix reporting it at that period would let it do), and the handover is
  * executed as a regular network-triggered X2 handover, without preparing the target cells in
- * advance. Only gNBs of the same network that are in line of sight of the UE (see
- * EarthOcclusionSpectrumFilter) are candidates. The gNBs must be connected through X2.
+ * advance. If a BackendUrl is set, the two thresholds are scaled per UE by the multipliers the
+ * backend answers (see UeThresholdTuner). Only gNBs of the same network that are in line of
+ * sight of the UE (see EarthOcclusionSpectrumFilter) are candidates. The gNBs must be connected
+ * through X2.
  */
 class NrLocationHandoverAlgorithm : public NrHandoverAlgorithm
 {
@@ -167,6 +170,8 @@ class NrLocationHandoverAlgorithm : public NrHandoverAlgorithm
     Time m_evaluationPeriod;     //!< How often event D1 is evaluated
     double m_a3HysteresisDb;     //!< Hysteresis (or offset, if negative) of event A3 [dB]
     Time m_a3TimeToTrigger;      //!< Time to trigger of event A3
+    std::string m_backendUrl;    //!< Backend tuning the thresholds per UE, none if empty
+    Time m_queryPeriod;          //!< How often the backend is asked
 
     std::vector<uint8_t> m_measIds; //!< Measurement ids of the A3 reports
     std::map<uint16_t, UeState> m_ueStates;

@@ -19,6 +19,7 @@
 #include "nr-location-handover-algorithm.h"
 
 #include "../scenario.h"
+#include "ue-threshold-tuner.h"
 
 #include <ns3/double.h>
 #include <ns3/enum.h>
@@ -29,6 +30,7 @@
 #include <ns3/nr-gnb-rrc.h>
 #include <ns3/pointer.h>
 #include <ns3/simulator.h>
+#include <ns3/string.h>
 
 #include <cmath>
 #include <limits>
@@ -42,6 +44,11 @@ NS_OBJECT_ENSURE_REGISTERED(NrLocationHandoverAlgorithm);
 
 namespace
 {
+
+/// Default of both distance thresholds [m]: the radius of the signal cone on the Earth surface.
+/// The backend multipliers scale it per UE: the UE must be farther than cS * this from the
+/// serving reference, and closer than cT * this to the candidate's. The hysteresis is not scaled.
+constexpr double DEFAULT_THRESHOLD_M = 125e3;
 
 /// Period of the A3 reports while the event holds
 const Time A3_REPORT_INTERVAL = MilliSeconds(240);
@@ -101,13 +108,13 @@ NrLocationHandoverAlgorithm::GetTypeId()
             .AddAttribute("DistanceThreshFromReference1",
                           "Thresh1 of event D1 [m]: the UE must be farther than this from the "
                           "reference location of the serving cell.",
-                          DoubleValue(0.0),
+                          DoubleValue(DEFAULT_THRESHOLD_M),
                           MakeDoubleAccessor(&NrLocationHandoverAlgorithm::m_thresh1),
                           MakeDoubleChecker<double>(0.0))
             .AddAttribute("DistanceThreshFromReference2",
                           "Thresh2 of event D1 [m]: the UE must be closer than this to the "
                           "reference location of the candidate cell.",
-                          DoubleValue(std::numeric_limits<double>::max()),
+                          DoubleValue(DEFAULT_THRESHOLD_M),
                           MakeDoubleAccessor(&NrLocationHandoverAlgorithm::m_thresh2),
                           MakeDoubleChecker<double>(0.0))
             .AddAttribute("HysteresisLocation",
@@ -136,7 +143,19 @@ NrLocationHandoverAlgorithm::GetTypeId()
                           "Time to trigger of event A3, used in location+rsrp mode.",
                           TimeValue(MilliSeconds(256)),
                           MakeTimeAccessor(&NrLocationHandoverAlgorithm::m_a3TimeToTrigger),
-                          MakeTimeChecker(Seconds(0)));
+                          MakeTimeChecker(Seconds(0)))
+            .AddAttribute("BackendUrl",
+                          "Base URL of a server that tunes the two thresholds of each UE "
+                          "(POST /optimizer/per_ue). Empty: the thresholds are the configured "
+                          "ones for all UEs.",
+                          StringValue(""),
+                          MakeStringAccessor(&NrLocationHandoverAlgorithm::m_backendUrl),
+                          MakeStringChecker())
+            .AddAttribute("QueryPeriod",
+                          "How often the backend is asked for the thresholds of each UE.",
+                          TimeValue(Seconds(1)),
+                          MakeTimeAccessor(&NrLocationHandoverAlgorithm::m_queryPeriod),
+                          MakeTimeChecker(MilliSeconds(10)));
     return tid;
 }
 
@@ -145,13 +164,14 @@ NrLocationHandoverAlgorithm::NrLocationHandoverAlgorithm()
       m_handoverManagementSapProvider(new Provider(this)),
       m_mode(LOCATION),
       m_referenceLocation(BEAM_CENTER),
-      m_thresh1(0.0),
-      m_thresh2(std::numeric_limits<double>::max()),
+      m_thresh1(DEFAULT_THRESHOLD_M),
+      m_thresh2(DEFAULT_THRESHOLD_M),
       m_hysteresisLocation(0.0),
       m_timeToTrigger(MilliSeconds(256)),
       m_evaluationPeriod(MilliSeconds(100)),
       m_a3HysteresisDb(3.0),
       m_a3TimeToTrigger(MilliSeconds(256)),
+      m_queryPeriod(Seconds(1)),
       m_occlusion(CreateObject<EarthOcclusionSpectrumFilter>())
 {
     NS_LOG_FUNCTION(this);
@@ -310,6 +330,21 @@ NrLocationHandoverAlgorithm::EvaluateUe(uint16_t rnti)
     {
         return;
     }
+
+    // The thresholds of this UE: the configured ones, scaled by what the backend answered
+    double thresh1 = m_thresh1;
+    double thresh2 = m_thresh2;
+    if (!m_backendUrl.empty())
+    {
+        auto& tuner = UeThresholdTuner::Get();
+        if (!tuner.IsTracked(state.imsi))
+        {
+            tuner.Track(state.imsi, m_backendUrl, m_queryPeriod);
+        }
+        const auto multipliers = tuner.GetThresholds(state.imsi);
+        thresh1 *= multipliers.serving;
+        thresh2 *= multipliers.approach;
+    }
     auto ueMobility = ue->GetNode()->GetObject<MobilityModel>();
     const Vector uePosition = GetGeocentricPosition(ueMobility);
 
@@ -317,7 +352,7 @@ NrLocationHandoverAlgorithm::EvaluateUe(uint16_t rnti)
     const auto servingReference = GetReferenceLocation(gnb, m_referenceLocation);
     const double ml1 = servingReference ? CalculateDistance(uePosition, *servingReference)
                                         : std::numeric_limits<double>::infinity();
-    const bool servingConditionMet = ml1 - m_hysteresisLocation > m_thresh1;
+    const bool servingConditionMet = ml1 - m_hysteresisLocation > thresh1;
 
     const Time now = Simulator::Now();
     uint16_t bestCellId = 0;
@@ -331,7 +366,7 @@ NrLocationHandoverAlgorithm::EvaluateUe(uint16_t rnti)
         const double ml2 = reference ? CalculateDistance(uePosition, *reference)
                                      : std::numeric_limits<double>::infinity();
 
-        const bool d1Met = servingConditionMet && ml2 + m_hysteresisLocation < m_thresh2 &&
+        const bool d1Met = servingConditionMet && ml2 + m_hysteresisLocation < thresh2 &&
                            !m_occlusion->IsOccluded(ueMobility, candidateMobility);
         if (!d1Met)
         {
